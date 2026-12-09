@@ -9,6 +9,7 @@ TrayIcon::TrayIcon(QObject *parent) : QObject(parent) {
     auto *open_action = m_menu->addAction(i18nc("@action", "Open"));
     m_toggle_action = m_menu->addAction(i18nc("@action:switch", "Enabled"));
     m_toggle_action->setCheckable(true);
+    m_output_profile_menu = m_menu->addMenu(i18nc("@action", "Output profile"));
     m_profile_menu = m_menu->addMenu(i18nc("@action", "Profiles"));
     m_menu->addSeparator();
     auto *quit_action = m_menu->addAction(i18nc("@action", "Quit"));
@@ -30,6 +31,7 @@ TrayIcon::TrayIcon(QObject *parent) : QObject(parent) {
 void TrayIcon::set_frontend_manager(FrontendManager *frontend_manager) {
     m_frontend_manager = frontend_manager;
     update_profile_menu();
+    update_output_profile_menu();
 }
 
 void TrayIcon::setup(const QString &icon_name) {
@@ -177,5 +179,43 @@ void TrayIcon::on_profile_selected() {
 
     for (auto *a : m_profile_menu->actions()) {
         a->setChecked(a == action);
+    }
+}
+
+void TrayIcon::update_output_profile_menu() {
+    if (!m_frontend_manager || !m_output_profile_menu)
+        return;
+
+    const QStringList names = m_frontend_manager->get_profile_names();
+    const int current = m_frontend_manager->get_profile_index();
+
+    // If only the selection changed, just update the check marks. Rebuilding the actions here
+    // would delete the action whose triggered signal is currently being handled.
+    if (names == m_output_profile_names && !m_output_profile_menu->actions().isEmpty()) {
+        const auto actions = m_output_profile_menu->actions();
+        for (auto *action : actions)
+            action->setChecked(action->data().toInt() == current);
+        return;
+    }
+    m_output_profile_names = names;
+
+    const auto old_actions = m_output_profile_menu->actions();
+    for (auto *action : old_actions) {
+        m_output_profile_menu->removeAction(action);
+        delete action;
+    }
+    delete m_output_profile_action_group;
+    m_output_profile_action_group = new QActionGroup(this);
+    m_output_profile_action_group->setExclusive(true);
+
+    for (int i = 0; i < names.size(); ++i) {
+        auto *action = m_output_profile_menu->addAction(names[i]);
+        action->setCheckable(true);
+        action->setChecked(i == current);
+        action->setData(i);
+        m_output_profile_action_group->addAction(action);
+        QObject::connect(action, &QAction::triggered, this, [this, i]() {
+            m_frontend_manager->set_profile_index(i);
+        });
     }
 }

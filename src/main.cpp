@@ -135,6 +135,8 @@ int main(int argc, char *argv[]) {
     QObject::connect(frontend_manager, &FrontendManager::virtual_surround_enabled_changed, tray_icon, &TrayIcon::update_toggle_action_state);
     QObject::connect(frontend_manager, &FrontendManager::hrir_wav_file_names_changed, tray_icon, &TrayIcon::update_profile_menu);
     QObject::connect(frontend_manager, &FrontendManager::hrir_wav_file_name_index_changed, tray_icon, &TrayIcon::update_profile_menu);
+    QObject::connect(frontend_manager, &FrontendManager::profile_names_changed, tray_icon, &TrayIcon::update_output_profile_menu);
+    QObject::connect(frontend_manager, &FrontendManager::profile_index_changed, tray_icon, &TrayIcon::update_output_profile_menu);
 
     // Add main page and supply context
     QQmlApplicationEngine engine;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pipewire_manager.h"
+#include "profile.h"
 #include <KConfig>
 #include <KConfigGroup>
 #include <QDesktopServices>
@@ -14,6 +15,7 @@
 #include <qthread.h>
 #include <qtmetamacros.h>
 #include <qurl.h>
+#include <vector>
 
 #ifdef IS_FLATPAK
 #include <glib.h>
@@ -34,6 +36,17 @@ class FrontendManager : public QObject {
     Q_PROPERTY(QStringList hrirWavFileNames READ get_hrir_wav_file_names NOTIFY hrir_wav_file_names_changed)
     // The user-selected index of the HRIR WAV file list
     Q_PROPERTY(int hrirWavFileNameIndex READ get_hrir_wav_file_name_index WRITE set_hrir_wav_file_name_index NOTIFY hrir_wav_file_name_index_changed)
+
+    // The output profiles (headphones, speakers, laptop, ...) and the selected one
+    Q_PROPERTY(QStringList profileNames READ get_profile_names NOTIFY profile_names_changed)
+    Q_PROPERTY(int profileIndex READ get_profile_index WRITE set_profile_index NOTIFY profile_index_changed)
+    Q_PROPERTY(QString profileDescription READ get_profile_description NOTIFY profile_index_changed)
+    // The device class of each profile (headphones, speakers, laptop, handheld), used to pick icons
+    Q_PROPERTY(QStringList profileDeviceClasses READ get_profile_device_classes NOTIFY profile_names_changed)
+    // The processing stages of the selected profile, in order, for display in the UI
+    Q_PROPERTY(QStringList profileSignalPath READ get_profile_signal_path NOTIFY signal_path_changed)
+    // Whether the selected profile uses an HRIR file, so the HRIR selection is relevant
+    Q_PROPERTY(bool profileUsesHrir READ get_profile_uses_hrir NOTIFY profile_index_changed)
 
     // The selected startup setting
     Q_PROPERTY(QString startupUi READ get_startup_ui WRITE set_startup_ui NOTIFY startup_ui_changed)
@@ -70,6 +83,27 @@ class FrontendManager : public QObject {
     // Open folder in default file explorer
     Q_INVOKABLE void open_hrir_wav_folder();
 
+    QStringList get_profile_names() const;
+    Q_SIGNAL void profile_names_changed();
+
+    int get_profile_index() const;
+    void set_profile_index(int index);
+    Q_SIGNAL void profile_index_changed();
+
+    QStringList get_profile_device_classes() const;
+
+    QStringList get_profile_signal_path() const;
+    Q_SIGNAL void signal_path_changed();
+
+    QString get_profile_description() const;
+    bool get_profile_uses_hrir() const;
+
+    // Reload built-in and user profiles (JSON files in the data directory) and rebuild the active chain
+    Q_INVOKABLE void load_profiles();
+
+    // Open the user profiles folder in the default file explorer
+    Q_INVOKABLE void open_profiles_folder();
+
     QString get_startup_ui() const;
     void set_startup_ui(const QString &value);
     Q_SIGNAL void startup_ui_changed();
@@ -99,5 +133,17 @@ class FrontendManager : public QObject {
 
     QString hrir_wav_subpath = QStringLiteral("/hrir_wav");
 
+    std::vector<Profile> m_profiles;
+    int m_profile_index = 0;
+    QString profiles_subpath = QStringLiteral("/profiles");
+
     bool does_hrir_wav_file_exist(const QString &file_path);
+    const Profile &current_profile() const;
+    QString resolve_hrir_path(const Profile &profile) const;
+    // Builds the filter graph for the current profile and loads it into PipeWire
+    bool create_module();
+    // Replaces the module after a setting changed. Re-creates and routes it again if virtual surround is enabled.
+    void apply_module();
+    // Loads profiles without touching the running module
+    void read_profiles();
 };

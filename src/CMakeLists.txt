@@ -12,6 +12,12 @@ target_sources(virtual-surround-manager
     main.cpp
     pipewire_manager.h
     pipewire_manager.cpp
+    profile.h
+    profile.cpp
+    profile_loader.h
+    profile_loader.cpp
+    graph_builder.h
+    graph_builder.cpp
     tray_icon.h
     tray_icon.cpp
 )

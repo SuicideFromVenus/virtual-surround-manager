@@ -1,4 +1,10 @@
 #include "frontend_manager.h"
+#include "graph_builder.h"
+#include "profile_loader.h"
+#include <KLocalizedString>
+#include <QFileInfo>
+#include <algorithm>
+#include <cmath>
 #include <qhashfunctions.h>
 
 FrontendManager::FrontendManager(PipeWireManager *pipewire_manager, KConfig *config, QObject *parent) : QObject(parent) {
@@ -10,6 +16,7 @@ FrontendManager::FrontendManager(PipeWireManager *pipewire_manager, KConfig *con
     // Initialize UI values
 
     load_hrir_wav_files();
+    read_profiles();
 
     m_channels = m_config_settings.readEntry("channels", QString());
     // Fallback for malformed config value
@@ -52,31 +59,18 @@ QString FrontendManager::get_channels() const {
 }
 
 void FrontendManager::set_channels(const QString &value) {
-    m_channels = value;
-
-    // First, disable routing to prevent disruption of playing audio if the virtual surround sound is enabled
-    if (m_virtual_surround_enabled)
-        m_pipewire_manager->disable_routing();
-
-    // We need to wait a little bit or the audio just stops completely when destroying the module too fast
-    QThread::msleep(100);
-    m_pipewire_manager->remove_virtual_surround_module();
-
-    QString path = m_hrir_wav_file_paths.value(m_hrir_wav_file_name_index);
-    if (!does_hrir_wav_file_exist(path))
+    if (m_channels == value)
         return;
-
-    m_pipewire_manager->create_virtual_surround_module(path.toStdString(), m_channels.toStdString());
-
-    // At last, enable routing again if the virtual surround sound is enabled
-    if (m_virtual_surround_enabled)
-        m_pipewire_manager->enable_routing();
+    m_channels = value;
 
     // Write to config file
     m_config_settings.writeEntry("channels", m_channels);
     m_config->sync();
 
+    apply_module();
+
     Q_EMIT channels_changed();
+    Q_EMIT signal_path_changed();
 }
 
 bool FrontendManager::get_virtual_surround_enabled() {
@@ -89,11 +83,10 @@ void FrontendManager::set_virtual_surround_enabled(bool value) {
     m_virtual_surround_enabled = value;
 
     if (m_virtual_surround_enabled) {
-        QString path = m_hrir_wav_file_paths.value(m_hrir_wav_file_name_index);
-        if (!does_hrir_wav_file_exist(path))
-            return;
-        if (m_pipewire_manager->create_virtual_surround_module(path.toStdString(), m_channels.toStdString()))
+        if (create_module())
             m_pipewire_manager->enable_routing();
+        else
+            m_virtual_surround_enabled = false; // Keep the UI toggle in sync if the module could not be created
     } else {
         m_pipewire_manager->disable_routing();
     }
@@ -129,29 +122,17 @@ void FrontendManager::set_hrir_wav_file_name_index(int index) {
 
     m_hrir_wav_file_name_index = index;
 
-    // First, disable routing to prevent disruption of playing audio if the virtual surround sound is enabled
-    if (m_virtual_surround_enabled)
-        m_pipewire_manager->disable_routing();
-
-    // We need to wait a little bit or the audio just stops completely when destroying the module too fast
-    QThread::msleep(100);
-    m_pipewire_manager->remove_virtual_surround_module();
-
-    QString path = m_hrir_wav_file_paths.value(m_hrir_wav_file_name_index);
-    if (!does_hrir_wav_file_exist(path))
-        return;
-
-    m_pipewire_manager->create_virtual_surround_module(path.toStdString(), m_channels.toStdString());
-
-    // At last, enable routing again if the virtual surround sound is enabled
-    if (m_virtual_surround_enabled)
-        m_pipewire_manager->enable_routing();
-
     // Write to config file
     m_config_settings.writeEntry("hrir_wav_file_path", m_hrir_wav_file_paths.value(m_hrir_wav_file_name_index));
     m_config->sync();
 
+    // Only rebuild if the active profile actually uses the selected HRIR file
+    const Profile &profile = current_profile();
+    if (profile.chain == "hrir" && profile.hrir.empty())
+        apply_module();
+
     Q_EMIT hrir_wav_file_name_index_changed();
+    Q_EMIT signal_path_changed();
 }
 
 void FrontendManager::load_hrir_wav_files() {
@@ -240,6 +221,199 @@ void FrontendManager::load_hrir_wav_files() {
 
 void FrontendManager::open_hrir_wav_folder() {
     QString path = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + hrir_wav_subpath;
+
+    // Create user data path if not exists
+    QDir dir(path);
+    if (!dir.exists())
+        dir.mkpath(QStringLiteral("."));
+
+    QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+}
+
+const Profile &FrontendManager::current_profile() const {
+    // m_profiles always contains the built-in profiles, so it is never empty
+    return m_profiles[std::clamp(m_profile_index, 0, int(m_profiles.size()) - 1)];
+}
+
+QString FrontendManager::resolve_hrir_path(const Profile &profile) const {
+    if (profile.hrir.empty())
+        return m_hrir_wav_file_paths.value(m_hrir_wav_file_name_index);
+
+    const int index = m_hrir_wav_file_names.indexOf(QString::fromStdString(profile.hrir));
+    return index >= 0 ? m_hrir_wav_file_paths.value(index) : QString();
+}
+
+bool FrontendManager::create_module() {
+    const Profile &profile = current_profile();
+    const QString channels = profile.channels.empty() ? m_channels : QString::fromStdString(profile.channels);
+
+    QString hrir_path;
+    if (profile.chain == "hrir") {
+        hrir_path = resolve_hrir_path(profile);
+        if (!profile.hrir.empty() && hrir_path.isEmpty()) {
+            set_error_message(QStringLiteral("Profile \"%1\" needs the HRIR file \"%2\", which was not found.").arg(QString::fromStdString(profile.name), QString::fromStdString(profile.hrir)));
+            return false;
+        }
+        if (!does_hrir_wav_file_exist(hrir_path))
+            return false;
+    }
+
+    const graph_builder::Result result = graph_builder::build(profile,
+                                                              hrir_path.toStdString(),
+                                                              channels.toStdString(),
+                                                              m_pipewire_manager->get_capture_node_name(),
+                                                              m_pipewire_manager->get_playback_node_name());
+    if (!result.ok) {
+        qWarning("create_module: %s", result.error.c_str());
+        set_error_message(QStringLiteral("Error creating virtual surround device: %1").arg(QString::fromStdString(result.error)));
+        return false;
+    }
+
+    return m_pipewire_manager->create_virtual_surround_module(result.module_args);
+}
+
+void FrontendManager::apply_module() {
+    // First, disable routing to prevent disruption of playing audio if the virtual surround sound is enabled
+    if (m_virtual_surround_enabled)
+        m_pipewire_manager->disable_routing();
+
+    // We need to wait a little bit or the audio just stops completely when destroying the module too fast
+    QThread::msleep(100);
+    m_pipewire_manager->remove_virtual_surround_module();
+
+    // The module is created again when virtual surround gets enabled
+    if (!m_virtual_surround_enabled)
+        return;
+
+    if (create_module()) {
+        // At last, enable routing again
+        m_pipewire_manager->enable_routing();
+    } else {
+        m_virtual_surround_enabled = false;
+        Q_EMIT virtual_surround_enabled_changed();
+    }
+}
+
+void FrontendManager::read_profiles() {
+    // Remember the selection across reloads, otherwise restore it from the config file
+    QString old_id;
+    if (m_profiles.empty())
+        old_id = m_config_settings.readEntry("profile_id", QString());
+    else
+        old_id = QString::fromStdString(current_profile().id);
+
+    std::vector<Profile> profiles = builtin_profiles();
+    QStringList warnings;
+
+    // Data directories are ordered by priority, so go through them in reverse and let higher priority profiles replace lower ones
+    const QStringList data_dirs = QStandardPaths::standardLocations(QStandardPaths::AppDataLocation);
+    for (auto it = data_dirs.crbegin(); it != data_dirs.crend(); ++it) {
+        for (const Profile &user_profile : load_user_profiles(*it + profiles_subpath, warnings)) {
+            auto existing = std::ranges::find(profiles, user_profile.id, &Profile::id);
+            if (existing != profiles.end())
+                *existing = user_profile;
+            else
+                profiles.push_back(user_profile);
+        }
+    }
+
+    m_profiles = profiles;
+
+    m_profile_index = 0;
+    for (size_t i = 0; i < m_profiles.size(); ++i) {
+        if (QString::fromStdString(m_profiles[i].id) == old_id) {
+            m_profile_index = int(i);
+            break;
+        }
+    }
+
+    if (!warnings.isEmpty())
+        set_error_message(warnings.join(QLatin1Char(' ')));
+
+    Q_EMIT profile_names_changed();
+    Q_EMIT profile_index_changed();
+    Q_EMIT signal_path_changed();
+}
+
+void FrontendManager::load_profiles() {
+    read_profiles();
+    if (m_virtual_surround_enabled)
+        apply_module();
+}
+
+QStringList FrontendManager::get_profile_names() const {
+    QStringList names;
+    for (const Profile &p : m_profiles)
+        names << QString::fromStdString(p.name);
+    return names;
+}
+
+int FrontendManager::get_profile_index() const {
+    return m_profile_index;
+}
+
+void FrontendManager::set_profile_index(int index) {
+    if (index < 0 || index >= int(m_profiles.size()))
+        return;
+    if (m_profile_index == index)
+        return;
+
+    m_profile_index = index;
+
+    // Write to config file
+    m_config_settings.writeEntry("profile_id", QString::fromStdString(current_profile().id));
+    m_config->sync();
+
+    apply_module();
+
+    Q_EMIT profile_index_changed();
+    Q_EMIT signal_path_changed();
+}
+
+QStringList FrontendManager::get_profile_device_classes() const {
+    QStringList classes;
+    for (const Profile &p : m_profiles)
+        classes << QString::fromStdString(p.device_class);
+    return classes;
+}
+
+QStringList FrontendManager::get_profile_signal_path() const {
+    // Mirrors the stages graph_builder creates, in the same order
+    const Profile &p = current_profile();
+    const QString channels = p.channels.empty() ? m_channels : QString::fromStdString(p.channels);
+
+    QStringList path;
+    path << i18nc("@item signal path stage: the app's audio", "%1 audio", channels);
+
+    if (p.chain == "hrir") {
+        const QString file = p.hrir.empty() ? m_hrir_wav_file_names.value(m_hrir_wav_file_name_index) : QString::fromStdString(p.hrir);
+        path << i18nc("@item signal path stage", "Virtual surround (%1)", QFileInfo(file).completeBaseName());
+    } else {
+        path << i18nc("@item signal path stage", "Stereo downmix");
+        if (std::abs(p.widening - 1.0) > 0.01)
+            path << i18nc("@item signal path stage", "Widen %1×", QString::number(p.widening, 'g', 3));
+        if (p.highpass_hz > 0.0)
+            path << i18nc("@item signal path stage", "Cut below %1 Hz", QString::number(p.highpass_hz, 'g', 4));
+    }
+
+    if (!p.eq.empty())
+        path << i18ncp("@item signal path stage", "EQ (%1 band)", "EQ (%1 bands)", int(p.eq.size()));
+
+    path << i18nc("@item signal path stage: the device output", "Your output");
+    return path;
+}
+
+QString FrontendManager::get_profile_description() const {
+    return QString::fromStdString(current_profile().description);
+}
+
+bool FrontendManager::get_profile_uses_hrir() const {
+    const Profile &profile = current_profile();
+    return profile.chain == "hrir" && profile.hrir.empty();
+}
+
+void FrontendManager::open_profiles_folder() {
+    const QString path = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + profiles_subpath;
 
     // Create user data path if not exists
     QDir dir(path);

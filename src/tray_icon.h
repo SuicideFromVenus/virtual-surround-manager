@@ -23,6 +23,7 @@ class TrayIcon : public QObject {
     void set_main_window(QQuickWindow *window);
     void set_visibility(bool visible);
     void update_profile_menu();
+    void update_output_profile_menu();
 
     QSystemTrayIcon *get_tray_icon() const { return m_tray_icon; }
 
@@ -41,6 +42,9 @@ class TrayIcon : public QObject {
     QMenu *m_menu = nullptr;
     QMenu *m_profile_menu = nullptr;
     QActionGroup *m_profile_action_group = nullptr;
+    QMenu *m_output_profile_menu = nullptr;
+    QActionGroup *m_output_profile_action_group = nullptr;
+    QStringList m_output_profile_names;
     QAction *m_toggle_action = nullptr;
     bool m_called_update_profile_menu = false;
 
