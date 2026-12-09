@@ -74,7 +74,15 @@ install(
     DESTINATION ${KDE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
 )
 
-add_subdirectory(qml)
+# QML sources must be added in the same directory scope as the target (required by the Makefiles generator)
+ecm_target_qml_sources(virtual-surround-manager
+    SOURCES
+    qml/Main.qml
+    qml/Settings.qml
+    qml/ProfileTile.qml
+    qml/SignalPath.qml
+    qml/StatusBanner.qml
+)
 
 # Install binary to default system path
 install(TARGETS virtual-surround-manager ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
