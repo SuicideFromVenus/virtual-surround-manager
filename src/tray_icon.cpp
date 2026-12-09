@@ -68,8 +68,15 @@ void TrayIcon::set_visibility(bool visible) {
     }
 }
 
+bool TrayIcon::is_available() {
+    if (qEnvironmentVariableIntValue("VIRTUAL_SURROUND_NO_TRAY") != 0)
+        return false;
+    return QSystemTrayIcon::isSystemTrayAvailable();
+}
+
 bool TrayIcon::is_visible() {
-    return m_tray_icon->isVisible();
+    // QSystemTrayIcon::isVisible() stays true without a tray host (e. g. twm). The window must not hide to a tray that does not exist.
+    return m_tray_icon->isVisible() && is_available();
 }
 
 void TrayIcon::hide_main_window() {
@@ -82,6 +89,7 @@ void TrayIcon::show_main_window() {
     if (m_main_window) {
         m_main_window->showNormal();
         m_main_window->raise();
+        m_main_window->requestActivate();
     } else {
         qWarning() << "TrayIcon::show_main_window - m_main_window is null!";
     }

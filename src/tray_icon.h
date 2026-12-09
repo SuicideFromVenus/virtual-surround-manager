@@ -28,6 +28,9 @@ class TrayIcon : public QObject {
     QSystemTrayIcon *get_tray_icon() const { return m_tray_icon; }
 
     Q_INVOKABLE void hide_main_window();
+    // True if a system tray host exists (and was not disabled with VIRTUAL_SURROUND_NO_TRAY=1)
+    Q_INVOKABLE bool is_available();
+    // True only if the tray icon is shown AND something can display it
     Q_INVOKABLE bool is_visible();
     Q_INVOKABLE void show_main_window();
     Q_INVOKABLE void quit_application();

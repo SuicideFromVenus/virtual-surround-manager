@@ -28,6 +28,7 @@ target_link_libraries(virtual-surround-manager
     Qt6::Qml
     Qt6::Gui
     Qt6::Widgets
+    Qt6::Network
     Qt6::QuickControls2
     KF6::I18n
     KF6::I18nQml

@@ -31,7 +31,7 @@ FormCard.FormCardPage {
         FormCard.FormComboBoxDelegate {
             id: startupUi
             text: i18nc("@label:combobox", "Application behavior")
-            description: i18nc("@info:description", "How the application should start and run.<br>Restart the program to apply.")
+            description: i18nc("@info:description", "How the application should start and run.<br>Restart the program to apply.") + (trayIcon.is_available() ? "" : "<br>" + i18nc("@info:description", "No system tray was found, so closing the window will quit the application."))
             displayMode: FormCard.FormComboBoxDelegate.ComboBox
             editable: false
             textRole: "label"
