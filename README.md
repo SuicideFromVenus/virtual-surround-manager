@@ -126,7 +126,7 @@ A new **Output profile** submenu in the tray icon lets you switch profiles witho
 ### From source (this fork)
 
 ```bash
-git clone <your-fork-url>
+git clone <https://github.com/SuicideFromVenus/virtual-surround-manager>
 cd virtual-surround-manager
 ./install.sh --user
 ```
