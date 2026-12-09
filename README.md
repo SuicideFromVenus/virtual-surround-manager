@@ -1,132 +1,188 @@
-<h2 align="center">
-  <img src="src/assets/icons/de.berny23.virtual_surround_manager.svg" alt="Virtual Surround icon" width="160" height="160"/>
+<h1 align="center">
+  <img src="src/assets/icons/de.berny23.virtual_surround_manager.svg" alt="Virtual Surround icon" width="140" height="140"/>
   <br>
-  Virtual Surround
-</h2>
+  Virtual Surround Manager
+  <br>
+  <sub>Output Profiles Fork</sub>
+</h1>
 
 <p align="center">
-  <strong>3D sound for headphones on Linux</strong>
+  <strong>3D sound on Linux, for headphones <em>and</em> speakers.</strong>
 </p>
 
 <p align="center">
-<a href="https://www.buymeacoffee.com/Berny23" title="Donate to this project using Buy Me A Coffee"><img src="https://img.shields.io/badge/buy%20me%20a%20coffee-donate-yellow.svg" alt="Buy Me A Coffee donate button" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=for-the-badge" alt="MIT License"/></a>
+  <img src="https://img.shields.io/badge/version-1.3.1-success?style=for-the-badge" alt="Version 1.3.1"/>
+  <img src="https://img.shields.io/badge/platform-Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Platform: Linux"/>
+  <img src="https://img.shields.io/badge/audio-PipeWire-6D4AFF?style=for-the-badge" alt="PipeWire"/>
 </p>
 
-## Features
+<p align="center">
+  <img src="https://img.shields.io/badge/C%2B%2B-20-00599C?style=flat-square&logo=cplusplus&logoColor=white" alt="C++20"/>
+  <img src="https://img.shields.io/badge/Qt-6-41CD52?style=flat-square&logo=qt&logoColor=white" alt="Qt 6"/>
+  <img src="https://img.shields.io/badge/KDE-Kirigami%206-1D99F3?style=flat-square&logo=kde&logoColor=white" alt="KDE Kirigami 6"/>
+  <img src="https://img.shields.io/badge/build-CMake%20%2B%20Ninja-064F8C?style=flat-square&logo=cmake&logoColor=white" alt="CMake + Ninja"/>
+  <img src="https://img.shields.io/badge/i18n-EN%20%7C%20DE%20%7C%20FR%20%7C%20IT%20%7C%20RU%20%7C%20zh__CN-orange?style=flat-square" alt="Languages"/>
+  <img src="https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square" alt="PRs welcome"/>
+  <img src="https://img.shields.io/badge/fork%20of-Berny23%2Fvirtual--surround--manager-lightgrey?style=flat-square&logo=github" alt="Fork of Berny23/virtual-surround-manager"/>
+</p>
 
-- Enable or disable seemlessly, without changing your default device
-- Drop in your own **HRIR WAV files** as virtualization presets, same as **HeSuVi** on Windows
-- Can be run in the background with a **system tray icon** (check the app's settings)
+---
+
+## What is this?
+
+[Virtual Surround Manager](https://github.com/Berny23/virtual-surround-manager) turns real 5.1/7.1 game and media audio into convincing 3D sound using HRIR WAV files (the same idea as **HeSuVi** on Windows). It talks to the **PipeWire C API** directly, so there are no config files to edit and no services to restart.
+
+Upstream does one thing very well: **headphones**. This fork keeps all of that and adds the rest of your devices.
+
+## What this fork adds
+
+> Upstream's HRIR convolution only makes sense when each ear hears one channel. On speakers, both ears hear both channels and the effect collapses into phasey mush. So instead of forcing one chain onto everything, this fork lets you pick a **profile** per kind of playback device.
+
+### 🎚️ Output profiles
+
+| Profile | Chain | What it does |
+|---|---|---|
+| 🎧 **Headphones** | `hrir` | The original behavior. Virtual 5.1/7.1 through your chosen HRIR WAV |
+| 🔊 **External speakers** | `speakers` | Surround downmix to stereo with mid/side widening |
+| 💻 **Laptop speakers** | `speakers` | Downmix, 120 Hz high-pass, light widening, EQ for clarity |
+| 🎮 **Handheld speakers** | `speakers` | Downmix, 200 Hz high-pass, stronger widening, presence EQ |
+
+The laptop and handheld EQ curves are generic starting points, not measurements of any specific device. Tune them for yours.
+
+### 🧩 Custom JSON profiles
+
+Drop a `.json` file in the profiles folder (usually `~/.local/share/virtual-surround-manager/profiles`), hit **Reload**, done. The file name is the profile id, and reusing a built-in id overrides it.
+
+```json
+{
+    "name": "My ThinkPad",
+    "description": "Tuned by ear.",
+    "device_class": "laptop",
+    "chain": "speakers",
+    "channels": "7.1",
+    "highpass_hz": 150,
+    "widening": 1.3,
+    "headroom_db": -4,
+    "eq": [
+        { "type": "peaking",   "freq": 250,  "q": 1.0, "gain_db": -3 },
+        { "type": "highshelf", "freq": 8000, "q": 0.7, "gain_db": 2 }
+    ]
+}
+```
+
+Supported EQ bands: `peaking`, `lowshelf`, `highshelf`, `lowpass`, `highpass`, `notch`. Invalid files are skipped and the reason shows up as an error in the app. Full field reference in [docs/profiles.md](docs/profiles.md).
+
+### 🏗️ New filter-graph builder
+
+The PipeWire filter-chain is no longer a hardcoded blob. A dedicated `graph_builder` generates it per profile:
+
+- HRIR convolver graphs for 5.1 and 7.1 (shared convolver for center and sub in 5.1)
+- Speaker chain: downmix → optional high-pass → mid/side widening → biquad EQ
+- Gain and range clamping on every parameter, so a bad profile can't blow up your ears
+- Locale-independent number formatting, so decimal commas don't break PipeWire's JSON parser
+
+### 🖥️ Redesigned UI
+
+- **Status banner** with a big on/off switch. The icon badge shows what you're currently set up for
+- **Profile tiles** with per-device icons (headphones, speakers, laptop, gamepad)
+- **Signal path view** showing exactly what happens to your audio, from app to output
+- **Tips sheet** so one-time help doesn't eat screen space
+- HRIR selection only matters (and only shows up) for profiles that use it
+- Resizable window with sensible minimum size
+
+### 🧭 System tray
+
+A new **Output profile** submenu in the tray icon lets you switch profiles without opening the window. The selection is saved and stays in sync with the main UI.
+
+### 📦 One-command installer
+
+`install.sh` builds and installs from source on **Arch, Debian/Ubuntu and Fedora** (and derivatives):
+
+- Detects your distro and installs the right build dependencies
+- Checks CMake version and fetches a newer one if needed
+- Builds Kirigami Addons from source if your distro doesn't package it
+- Spinner UI, full log file, `--user` installs with no root for the install step
+- Clean `--uninstall` using a saved install manifest
+
+```bash
+./install.sh            # system-wide to /usr/local
+./install.sh --user     # to ~/.local
+./install.sh --uninstall
+./install.sh --help     # all options
+```
+
+## Features (inherited from upstream)
+
+- Enable or disable seamlessly, without changing your default device
+- Drop in your own **HRIR WAV files** as presets, same as **HeSuVi**
+- Optional **system tray icon** for running in the background
 - Compatible with **EasyEffects** (and most similar apps)
-- Written entirely using the **PipeWire C API**, so no config files or annoying service restarts are required
-- Modern user interface, built with **KDE's Kirigami 6 framework**
-- Available languages are English, German, Russian, Italian and French
-- This project is **not using** vibe coding, AI agents or similar tools for generating unmaintainable slop
-
-## Screenshot
-
-<img width="552" height="580" alt="Screenshot of this app" src="dist/flatpak/screenshots/main-window-dark.webp" />
+- Written entirely with the **PipeWire C API**
+- Available in English, German, French, Italian, Russian and Simplified Chinese
 
 ## Installation
 
-### Flatpak (Recommended)
+### From source (this fork)
 
-Compatible with any distribution.
+```bash
+git clone <your-fork-url>
+cd virtual-surround-manager
+./install.sh --user
+```
 
-<a href='https://flathub.org/en/apps/de.berny23.virtual_surround_manager'><img width='240' alt='Get Virtual Surround on Flathub' src='https://flathub.org/api/badge?svg&locale=en'/></a>
+Or build by hand:
 
-### AppImage
+```bash
+cmake -B build -G Ninja
+cmake --build build --config Release
+sudo cmake --install build --config Release
+```
 
-Compatible with any distribution.
-Just [Download](https://github.com/Berny23/virtual-surround-manager/releases/latest) and run. Use the "x86_64" file if you're unsure.
+Arch dependencies:
 
-### AUR
+```bash
+sudo pacman -S git ninja libpipewire base-devel extra-cmake-modules cmake kirigami ki18n kcoreaddons breeze kiconthemes qt6-base qt6-declarative qqc2-desktop-style
+```
 
-For Arch Linux and derivatives. Install with your AUR manager, like: `yay -S virtual-surround-manager`
-
-### Third-party packages
-
-These packages are maintained and provided by community members.
-
-- [Fedora](https://software.opensuse.org/download/package?package=virtual-surround-manager&project=home%3AAndnoVember%3AFedora) (by AndnoVember)
-- [Ubuntu/Debian](https://software.opensuse.org/download.html?package=virtual-surround-manager&project=home%3AAndnoVember%3ADebian) (by AndnoVember)
-- [OpenSUSE](https://software.opensuse.org/download/package?package=virtual-surround-manager&project=home%3AAndnoVember%3ALXQt%3AQt6) (by AndnoVember)
-- [Arch Linux](https://software.opensuse.org/download/package?package=virtual-surround-manager&project=home%3AAndnoVember%3AArch) (by AndnoVember)
+> For Flatpak, AppImage, AUR and third-party packages of the **upstream** release, see the [upstream README](https://github.com/Berny23/virtual-surround-manager#installation).
 
 ## Usage
 
-Just open the settings of your favorite game or media player and select real 7.1 or 5.1 audio output. Do not use any additional in-game virtualization setting (like a “headphone” or "3D audio" profile).
+1. Open your game or media player's audio settings and pick **real 7.1 or 5.1 output**. Don't enable any in-game "headphone" or "3D audio" virtualization.
+2. Open Virtual Surround Manager and pick the **output profile** that matches what you're listening on.
+3. Flip the switch.
 
-Please note: This app requires the PipeWire audio system. Recent Linux distributions use this by default, so don't worry about it.
+Requires PipeWire, which most recent distros ship by default.
 
-### Usage with EasyEffects and similar apps
+### With EasyEffects
 
-**TL;DR:**
-<br>
-In EasyEffects:
-- Tick "Enable" for Virtual Surround Manager
-- Tick "Exclude" for the actual game/app
+- Tick **Enable** for Virtual Surround Manager
+- Tick **Exclude** for the actual game/app
 
-Detailed explanation:
+Routing looks like this:
 
-Both EasyEffects and Virtual Surround do essentially the same thing, they re-route audio. Meaning, **you must exclude the actual 7.1/5.1 game from routing in EasyEffects**, so my app can process it first!
+```
+Game (7.1/5.1) → Virtual Surround Sink (7.1/5.1) → Virtual Surround Source (2ch)
+              → EasyEffects Sink (2ch) → your plugins → Output (2ch)
+```
 
-**How routing works with EasyEffects for example:**
-Game "Overwatch" (7.1/5.1 channels) → Virtual Surround Sink (7.1/5.1 channels) → Virtual Surround Source (2 channels) → Easy Effects Sink (2 channels) → All your EasyEffects plugins → Headphones (2 channels)
+Apply your effects on Virtual Surround in EasyEffects, not on the game itself.
 
-Note: The spatial virtualization and conversion to stereo happens between "Virtual Surround Sink" and "Virtual Surround Source".
+## Roadmap
 
-**Apply all your effects on Virtual Surround in EasyEffects, not the game itself!**
-If you want to exclude one app from Virtual Surround (like a music player or Discord), just tick "Enabled" for the specific app to route it directly through EasyEffects and not Virtual Surround.
+Not implemented yet:
 
-### Check internal connections
-
-To check if everything is working correctly, this is how audio routing should look like in [coppwr](https://flathub.org/de/apps/io.github.dimtpap.coppwr). If you don't use EasyEffects, the "Virtual Surround Source" should be directly connected to your headphones.
-<br>
-<img width="3401" height="849" alt="Bildschirmfoto_20260712_182628" src="https://github.com/user-attachments/assets/1bdb0cec-f318-4f50-9469-1ef502a2bc19" />
-
-## Building
-
-### Native
-
-#### Dependencies for building the native package or AppImage
-
-Arch Linux: `sudo pacman -S git ninja libpipewire base-devel extra-cmake-modules cmake kirigami ki18n kcoreaddons breeze kiconthemes qt6-base qt6-declarative qqc2-desktop-style`
-
-For other distributions, just look up how the packages are called in your distro: https://pkgs.org
-
-#### Native (for users)
-
-1. Clone repository: `git clone https://github.com/Berny23/virtual-surround-manager.git`
-2. Change directory: `cd virtual-surround-manager`
-3. Prepare Build directory: `cmake -B build -G Ninja`
-4. Build the project: `cmake --build build --config Release`
-5. Install the project: `sudo cmake --install build --config Release`
-
-#### Native (for developers)
-
-1. Clone repository: `git clone https://github.com/Berny23/virtual-surround-manager.git`
-2. Change directory: `cd virtual-surround-manager`
-3. Prepare Build directory and set local install path: `cmake -B build -G Ninja --install-prefix ~/.local`
-4. Build the project: `cmake --build build --config Debug`
-5. Install the project: `cmake --install build --config Debug`
-
-### Flatpak
-
-1. Clone repository: `git clone https://github.com/Berny23/virtual-surround-manager.git`
-2. Change directory: `cd virtual-surround-manager`
-3. Build the flatpak: `flatpak-builder --force-clean --user --install-deps-from=flathub --repo=repo --install flatpak_build ./dist/flatpak/de.berny23.virtual_surround_manager.Devel.json`
-4. Run the program: `flatpak run de.berny23.virtual_surround_manager`
-
-### AppImage
-
-1. Clone repository: `git clone https://github.com/Berny23/virtual-surround-manager.git`
-2. Change directory: `cd virtual-surround-manager`
-3. Build the AppImage: `./dist/appimage/build_virtual_surround_manager.sh`
-4. Make executable: `chmod +x ./build_appimage/virtual-surround-manager-unknown-x86_64.AppImage`
-5. Run the program: `./build_appimage/virtual-surround-manager-unknown-x86_64.AppImage`
+- [ ] Automatic profile switching when the output device or port changes (e.g. plugging in headphones). `device_class` is already in the schema for this
+- [ ] Crosstalk cancellation for speakers and harmonic bass enhancement (needs plugins that PipeWire's built-in filter-chain nodes don't provide)
+- [ ] Compressor/limiter stage. Headroom is currently handled with a fixed gain
 
 ## Acknowledgements
 
-- The [EasyEffects](https://github.com/wwmm/easyeffects) project for research on the API, because the PipeWire docs are quite lacking for beginners
-- The [HeSuVi](https://hesuvi.net) project for their awesome collection of HRIR WAV files
+- [Berny23](https://github.com/Berny23/virtual-surround-manager) for the original project this fork builds on
+- [EasyEffects](https://github.com/wwmm/easyeffects) for research on the PipeWire API
+- [HeSuVi](https://hesuvi.net) for their awesome collection of HRIR WAV files
+
+## License
+
+[MIT](LICENSE). Original work © 2026 Berny23.
