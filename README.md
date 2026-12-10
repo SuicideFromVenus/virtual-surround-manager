@@ -15,6 +15,7 @@
   <img src="https://img.shields.io/badge/version-1.3.1-success?style=for-the-badge" alt="Version 1.3.1"/>
   <img src="https://img.shields.io/badge/platform-Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Platform: Linux"/>
   <img src="https://img.shields.io/badge/audio-PipeWire-6D4AFF?style=for-the-badge" alt="PipeWire"/>
+  <a href="https://terra.fyralabs.com"><img src="https://img.shields.io/badge/packaged%20on-Terra-3C6EB4?style=for-the-badge&logo=fedora&logoColor=white" alt="Packaged on Terra"/></a>
 </p>
 
 <p align="center">
@@ -26,6 +27,20 @@
   <img src="https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square" alt="PRs welcome"/>
   <img src="https://img.shields.io/badge/fork%20of-Berny23%2Fvirtual--surround--manager-lightgrey?style=flat-square&logo=github" alt="Fork of Berny23/virtual-surround-manager"/>
 </p>
+
+---
+
+## 🎉 Now available on Terra!
+
+This fork is now **officially packaged on [Terra](https://terra.fyralabs.com)**, the community repository for Fedora and Ultramarine Linux. That means Fedora users no longer need to build from source: one `dnf install` and you're done, and Terra keeps you up to date from there.
+
+```bash
+sudo dnf install virtual-surround-manager
+```
+
+First time using Terra? [Jump to the setup steps](#fedora--ultramarine-terra).
+
+A huge thank you to the Fyra Labs and Terra maintainers for making this happen. 💙
 
 ---
 
@@ -123,10 +138,28 @@ A new **Output profile** submenu in the tray icon lets you switch profiles witho
 
 ## Installation
 
+### Fedora / Ultramarine (Terra)
+
+The easiest way on Fedora and Ultramarine Linux. If you haven't enabled Terra yet, add it once:
+
+```bash
+sudo dnf install --repofrompath 'terra,https://repos.fyralabs.com/terra$releasever' \
+  --setopt='terra.gpgkey=https://repos.fyralabs.com/terra$releasever/key.asc' \
+  terra-release
+```
+
+Then install the app:
+
+```bash
+sudo dnf install virtual-surround-manager
+```
+
+Terra is a rolling repository, so new releases arrive through your normal `dnf upgrade`. Ultramarine users already have Terra enabled and can skip straight to the second command.
+
 ### From source (this fork)
 
 ```bash
-git clone <https://github.com/SuicideFromVenus/virtual-surround-manager>
+git clone https://github.com/SuicideFromVenus/virtual-surround-manager
 cd virtual-surround-manager
 ./install.sh --user
 ```
@@ -180,6 +213,7 @@ Not implemented yet:
 ## Acknowledgements
 
 - [Berny23](https://github.com/Berny23/virtual-surround-manager) for the original project this fork builds on
+- [Fyra Labs](https://github.com/FyraLabs) and the [Terra](https://terra.fyralabs.com) maintainers for packaging this fork for Fedora and Ultramarine
 - [EasyEffects](https://github.com/wwmm/easyeffects) for research on the PipeWire API
 - [HeSuVi](https://hesuvi.net) for their awesome collection of HRIR WAV files
 
