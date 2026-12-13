@@ -73,6 +73,15 @@
     <release version="1.3.2" date="2026-12-13">
       <description>
         <ul>
+          <li>Build QML as bytecode only so the binary no longer depends on Qt private API</li>
+          <li>Fix HRIR channel mapping in 5.1 mode and support 7-channel HeSuVi files</li>
+          <li>Add AutoEq EQ file import, depth and soundstage options for speaker profiles</li>
+        </ul>
+      </description>
+    </release>
+    <release version="1.3.2" date="2026-12-13">
+      <description>
+        <ul>
           <li>Build QML as bytecode only so the binary no longer depends on Qt private API and survives Qt updates</li>
         </ul>
       </description>
