@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=for-the-badge" alt="MIT License"/></a>
-  <img src="https://img.shields.io/badge/version-1.3.1-success?style=for-the-badge" alt="Version 1.3.1"/>
+  <img src="https://img.shields.io/badge/version-1.3.2-success?style=for-the-badge" alt="Version 1.3.2"/>
   <img src="https://img.shields.io/badge/platform-Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Platform: Linux"/>
   <img src="https://img.shields.io/badge/audio-PipeWire-6D4AFF?style=for-the-badge" alt="PipeWire"/>
   <a href="https://terra.fyralabs.com"><img src="https://img.shields.io/badge/packaged%20on-Terra-3C6EB4?style=for-the-badge&logo=fedora&logoColor=white" alt="Packaged on Terra"/></a>
