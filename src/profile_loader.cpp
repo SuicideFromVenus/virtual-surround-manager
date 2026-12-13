@@ -52,6 +52,16 @@ bool parse_profile(const QJsonObject &obj, const QString &id, const QDir &dir, P
     p.highpass_hz = obj.value(QStringLiteral("highpass_hz")).toDouble(0.0);
     p.widening = obj.value(QStringLiteral("widening")).toDouble(1.0);
     p.headroom_db = obj.value(QStringLiteral("headroom_db")).toDouble(0.0);
+    p.center_db = obj.value(QStringLiteral("center_db")).toDouble(0.0);
+    p.surround_db = obj.value(QStringLiteral("surround_db")).toDouble(0.0);
+    p.lfe_db = obj.value(QStringLiteral("lfe_db")).toDouble(0.0);
+    p.widening_crossover_hz = obj.value(QStringLiteral("widening_crossover_hz")).toDouble(0.0);
+    p.surround_lowpass_hz = obj.value(QStringLiteral("surround_lowpass_hz")).toDouble(0.0);
+    p.surround_delay_ms = obj.value(QStringLiteral("surround_delay_ms")).toDouble(0.0);
+    p.crosstalk = obj.value(QStringLiteral("crosstalk")).toDouble(0.0);
+    p.crosstalk_delay_us = obj.value(QStringLiteral("crosstalk_delay_us")).toDouble(p.crosstalk_delay_us);
+    p.ambience = obj.value(QStringLiteral("ambience")).toDouble(0.0);
+    p.ambience_decay_ms = obj.value(QStringLiteral("ambience_decay_ms")).toDouble(p.ambience_decay_ms);
 
     const QJsonArray eq = obj.value(QStringLiteral("eq")).toArray();
     for (const QJsonValue &value : eq) {

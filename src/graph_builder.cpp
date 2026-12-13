@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <locale>
@@ -214,6 +215,8 @@ string build_hrir_graph(const Profile &profile, const string &hrir_path, const s
 //
 // Speaker chain (external speakers, laptops, handhelds)
 //
+// downmix (levels, surround treatment) -> widening -> crosstalk cancellation -> high-pass -> EQ -> ambience
+//
 
 struct DownmixGain {
     double l;
@@ -234,59 +237,265 @@ DownmixGain downmix_gain(const string &pos, bool is_7_1) {
     return {0.0, 0.0};
 }
 
-string build_speaker_graph(const Profile &profile, const std::vector<string> &positions, bool is_7_1) {
+bool is_surround(const string &pos) {
+    return pos == "RL" || pos == "RR" || pos == "SL" || pos == "SR";
+}
+
+// Linear gain of the profile's level setting for a channel
+double level_gain(const Profile &profile, const string &pos) {
+    double db = 0.0;
+    if (pos == "FC")
+        db = profile.center_db;
+    else if (pos == "LFE")
+        db = profile.lfe_db;
+    else if (is_surround(pos))
+        db = profile.surround_db;
+    return std::pow(10.0, std::clamp(db, profile_limits::level_db_min, profile_limits::level_db_max) / 20.0);
+}
+
+// Adds a biquad after the node "from" and returns the name of the new node
+string add_mono_biquad(Graph &g, const string &from, const string &type, const string &name, double freq, double q) {
+    g.node("bq_" + type, name, "control = { \"Freq\" = " + num(freq) + " \"Q\" = " + num(q) + " }");
+    g.link(from + ":Out", name + ":In");
+    return name;
+}
+
+// Adds a delay after the node "from" and returns the name of the new node
+string add_delay(Graph &g, const string &from, const string &name, double seconds, double max_seconds) {
+    g.node("delay", name, "config = { \"max-delay\" = " + num(max_seconds) + " } control = { \"Delay (s)\" = " + num(seconds) + " }");
+    g.link(from + ":Out", name + ":In");
+    return name;
+}
+
+// Writes a stereo float WAV file atomically
+bool write_wav_f32_stereo(const string &path, const std::vector<float> &interleaved, uint32_t rate) {
+    const uint32_t frames = static_cast<uint32_t>(interleaved.size() / 2);
+    const uint32_t data_bytes = frames * 2 * sizeof(float);
+
+    string bytes;
+    auto put32 = [&](uint32_t v) { for (int i = 0; i < 4; ++i) bytes += static_cast<char>((v >> (8 * i)) & 0xFF); };
+    auto put16 = [&](uint16_t v) { for (int i = 0; i < 2; ++i) bytes += static_cast<char>((v >> (8 * i)) & 0xFF); };
+
+    bytes += "RIFF";
+    put32(4 + (8 + 16) + (8 + 4) + (8 + data_bytes));
+    bytes += "WAVE";
+    bytes += "fmt ";
+    put32(16);
+    put16(3); // IEEE float
+    put16(2);
+    put32(rate);
+    put32(rate * 2 * sizeof(float));
+    put16(2 * sizeof(float));
+    put16(32);
+    bytes += "fact";
+    put32(4);
+    put32(frames);
+    bytes += "data";
+    put32(data_bytes);
+
+    for (const float sample : interleaved) {
+        uint32_t bits;
+        std::memcpy(&bits, &sample, sizeof(bits));
+        put32(bits);
+    }
+
+    const string temp = path + ".tmp";
+    {
+        std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+        if (!file.write(bytes.data(), static_cast<std::streamsize>(bytes.size())))
+            return false;
+    }
+    std::error_code ec;
+    std::filesystem::rename(temp, path, ec);
+    return !ec;
+}
+
+// Makes sure the ambience impulse response exists in dir and returns its path, or an empty string on failure.
+// It is a short burst of decaying, darkened noise after a small pre-delay, different for each ear so the tails are
+// decorrelated, with unit energy so the "ambience" setting directly sets the reverb level.
+string ensure_ambience_ir(const string &dir, double decay_ms) {
+    namespace fs = std::filesystem;
+    if (dir.empty())
+        return {};
+
+    const int decay = static_cast<int>(std::lround(std::clamp(decay_ms, profile_limits::ambience_decay_min, profile_limits::ambience_decay_max)));
+    const string path = (fs::path(dir) / ("ambience-" + std::to_string(decay) + "ms-v1.wav")).string();
+
+    std::error_code ec;
+    if (fs::exists(path, ec) && fs::file_size(path, ec) > 44)
+        return path;
+    fs::create_directories(dir, ec);
+
+    constexpr uint32_t rate = 48000;
+    constexpr double pi = 3.14159265358979323846;
+    const size_t predelay = rate * 12 / 1000;
+    const double decay_s = decay / 1000.0;
+    const size_t length = predelay + static_cast<size_t>(rate * decay_s * 1.2);
+
+    // Darken above 5 kHz and keep bass out of the tail, a boomy reverb muddies small speakers
+    const double lp_coeff = 1.0 - std::exp(-2.0 * pi * 5000.0 / rate);
+    const double hp_coeff = 1.0 - std::exp(-2.0 * pi * 200.0 / rate);
+
+    std::vector<float> data(length * 2);
+    for (int channel = 0; channel < 2; ++channel) {
+        uint32_t state = channel == 0 ? 0x9E3779B9u : 0x85EBCA6Bu;
+        double lp = 0.0;
+        double hp = 0.0;
+        double energy = 0.0;
+        std::vector<double> ir(length, 0.0);
+
+        for (size_t i = predelay; i < length; ++i) {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            const double noise = state / 2147483647.5 - 1.0;
+            const double envelope = std::exp(-6.9078 * ((i - predelay) / static_cast<double>(rate)) / decay_s); // -60 dB after the decay time
+            lp += lp_coeff * (noise * envelope - lp);
+            hp += hp_coeff * (lp - hp);
+            ir[i] = lp - hp;
+            energy += ir[i] * ir[i];
+        }
+
+        const double scale = energy > 0.0 ? 1.0 / std::sqrt(energy) : 0.0;
+        for (size_t i = 0; i < length; ++i)
+            data[i * 2 + channel] = static_cast<float>(ir[i] * scale);
+    }
+
+    return write_wav_f32_stereo(path, data, rate) ? path : string();
+}
+
+string build_speaker_graph(const Profile &profile, const std::vector<string> &positions, bool is_7_1, const string &ambience_ir) {
+    using namespace profile_limits;
     Graph g;
     std::vector<string> inputs;
 
-    const double headroom = std::pow(10.0, std::clamp(profile.headroom_db, profile_limits::headroom_min, profile_limits::headroom_max) / 20.0);
+    const double headroom = std::pow(10.0, std::clamp(profile.headroom_db, headroom_min, headroom_max) / 20.0);
 
     std::vector<double> gains_l;
     std::vector<double> gains_r;
     for (const string &pos : positions) {
         const DownmixGain gain = downmix_gain(pos, is_7_1);
-        gains_l.push_back(gain.l * headroom);
-        gains_r.push_back(gain.r * headroom);
+        const double level = level_gain(profile, pos) * headroom;
+        gains_l.push_back(gain.l * level);
+        gains_r.push_back(gain.r * level);
     }
+
+    // Surround treatment: darker and slightly later than the front channels
+    const double surround_lowpass = profile.surround_lowpass_hz > 0.0 ? std::clamp(profile.surround_lowpass_hz, surround_lowpass_min, surround_lowpass_max) : 0.0;
+    const double surround_delay = std::clamp(profile.surround_delay_ms, surround_delay_min, surround_delay_max) / 1000.0;
 
     // Downmix
     g.node("mixer", "mixL", mixer_gains(gains_l));
     g.node("mixer", "mixR", mixer_gains(gains_r));
     for (size_t i = 0; i < positions.size(); ++i) {
-        const string name = "copy" + positions[i];
+        const string &pos = positions[i];
+        const string name = "copy" + pos;
         g.node("copy", name);
-        g.link(name + ":Out", "mixL:In " + std::to_string(i + 1));
-        g.link(name + ":Out", "mixR:In " + std::to_string(i + 1));
         inputs.push_back(name + ":In");
+
+        string tail = name;
+        if (is_surround(pos)) {
+            if (surround_lowpass > 0.0)
+                tail = add_mono_biquad(g, tail, "lowpass", "lp" + pos, surround_lowpass, 0.707);
+            if (surround_delay >= 0.0005)
+                tail = add_delay(g, tail, "dl" + pos, surround_delay, surround_delay_max / 1000.0);
+        }
+        g.link(tail + ":Out", "mixL:In " + std::to_string(i + 1));
+        g.link(tail + ":Out", "mixR:In " + std::to_string(i + 1));
     }
 
     Stereo cur = {"mixL", "mixR"};
 
-    // Stereo widening using mid/side: L' = M + w*S, R' = M - w*S
-    const double width = std::clamp(profile.widening, profile_limits::widening_min, profile_limits::widening_max);
+    // Stereo widening using mid/side: L' = M + w*S, R' = M - w*S, which is L + (w-1)*S and R - (w-1)*S
+    const double width = std::clamp(profile.widening, widening_min, widening_max);
     if (std::abs(width - 1.0) > 0.01) {
-        g.node("mixer", "mid", mixer_gains({0.5, 0.5}));
-        g.node("mixer", "side", mixer_gains({0.5, -0.5}));
-        g.node("mixer", "wideL", mixer_gains({1.0, width}));
-        g.node("mixer", "wideR", mixer_gains({1.0, -width}));
-        g.link(cur.l + ":Out", "mid:In 1");
-        g.link(cur.r + ":Out", "mid:In 2");
-        g.link(cur.l + ":Out", "side:In 1");
-        g.link(cur.r + ":Out", "side:In 2");
-        g.link("mid:Out", "wideL:In 1");
-        g.link("side:Out", "wideL:In 2");
-        g.link("mid:Out", "wideR:In 1");
-        g.link("side:Out", "wideR:In 2");
+        const double crossover = profile.widening_crossover_hz > 0.0 ? std::clamp(profile.widening_crossover_hz, widening_crossover_min, widening_crossover_max) : 0.0;
+        if (crossover <= 0.0) {
+            // Whole spectrum
+            g.node("mixer", "mid", mixer_gains({0.5, 0.5}));
+            g.node("mixer", "side", mixer_gains({0.5, -0.5}));
+            g.node("mixer", "wideL", mixer_gains({1.0, width}));
+            g.node("mixer", "wideR", mixer_gains({1.0, -width}));
+            g.link(cur.l + ":Out", "mid:In 1");
+            g.link(cur.r + ":Out", "mid:In 2");
+            g.link(cur.l + ":Out", "side:In 1");
+            g.link(cur.r + ":Out", "side:In 2");
+            g.link("mid:Out", "wideL:In 1");
+            g.link("side:Out", "wideL:In 2");
+            g.link("mid:Out", "wideR:In 1");
+            g.link("side:Out", "wideR:In 2");
+        } else {
+            // Only the side signal above the crossover is changed, so bass and the center image stay as they are.
+            // The high part is the side signal minus its low-passed copy. A plain high-pass would be out of phase
+            // around the crossover and cancel the side signal there.
+            g.node("mixer", "side", mixer_gains({0.5, -0.5}));
+            g.link(cur.l + ":Out", "side:In 1");
+            g.link(cur.r + ":Out", "side:In 2");
+            const string low = add_mono_biquad(g, "side", "lowpass", "sidelp", crossover, 0.707);
+
+            const double extra = width - 1.0;
+            g.node("mixer", "wideL", mixer_gains({1.0, extra, -extra}));
+            g.node("mixer", "wideR", mixer_gains({1.0, -extra, extra}));
+            g.link(cur.l + ":Out", "wideL:In 1");
+            g.link("side:Out", "wideL:In 2");
+            g.link(low + ":Out", "wideL:In 3");
+            g.link(cur.r + ":Out", "wideR:In 1");
+            g.link("side:Out", "wideR:In 2");
+            g.link(low + ":Out", "wideR:In 3");
+        }
         cur = {"wideL", "wideR"};
+    }
+
+    // Crosstalk cancellation: each speaker also plays the opposite channel, inverted and delayed by the extra
+    // travel time to the far ear. It is band-limited because it only works where the head shadow is small
+    // enough for the delay to line up (mid frequencies) and would only color the sound elsewhere.
+    const double crosstalk = std::clamp(profile.crosstalk, crosstalk_min, crosstalk_max);
+    if (crosstalk > 0.01) {
+        const double delay = std::clamp(profile.crosstalk_delay_us, crosstalk_delay_min, crosstalk_delay_max) / 1.0e6;
+        const auto opposite_path = [&](const string &from, const string &tag) {
+            string tail = add_mono_biquad(g, from, "highpass", "xhp" + tag, 250.0, 0.707);
+            tail = add_mono_biquad(g, tail, "lowpass", "xlp" + tag, 5000.0, 0.707);
+            return add_delay(g, tail, "xdl" + tag, delay, 0.001);
+        };
+        const string into_l = opposite_path(cur.r, "L");
+        const string into_r = opposite_path(cur.l, "R");
+
+        g.node("mixer", "xtL", mixer_gains({1.0, -crosstalk}));
+        g.node("mixer", "xtR", mixer_gains({1.0, -crosstalk}));
+        g.link(cur.l + ":Out", "xtL:In 1");
+        g.link(into_l + ":Out", "xtL:In 2");
+        g.link(cur.r + ":Out", "xtR:In 1");
+        g.link(into_r + ":Out", "xtR:In 2");
+        cur = {"xtL", "xtR"};
     }
 
     // 4th order Butterworth high-pass as two cascaded biquads
     if (profile.highpass_hz > 0.0) {
-        const double freq = std::clamp(profile.highpass_hz, profile_limits::highpass_min, profile_limits::highpass_max);
+        const double freq = std::clamp(profile.highpass_hz, highpass_min, highpass_max);
         add_biquad(g, cur, "highpass", "hp0", freq, 0.5412, 0.0);
         add_biquad(g, cur, "highpass", "hp1", freq, 1.3066, 0.0);
     }
 
     add_eq(g, cur, profile);
+
+    // Room ambience: decorrelated reverb tails mixed in last, after all corrections
+    const double ambience = std::clamp(profile.ambience, ambience_min, ambience_max);
+    if (ambience > 0.001 && !ambience_ir.empty()) {
+        g.node("convolver", "ambConvL", convolver(ambience_ir, 0));
+        g.node("convolver", "ambConvR", convolver(ambience_ir, 1));
+        g.link(cur.l + ":Out", "ambConvL:In");
+        g.link(cur.r + ":Out", "ambConvR:In");
+
+        const double wet = ambience * 0.5;
+        g.node("mixer", "ambL", mixer_gains({1.0, wet}));
+        g.node("mixer", "ambR", mixer_gains({1.0, wet}));
+        g.link(cur.l + ":Out", "ambL:In 1");
+        g.link("ambConvL:Out", "ambL:In 2");
+        g.link(cur.r + ":Out", "ambR:In 1");
+        g.link("ambConvR:Out", "ambR:In 2");
+        cur = {"ambL", "ambR"};
+    }
+
     return g.str(inputs, {cur.l + ":Out", cur.r + ":Out"});
 }
 
@@ -296,7 +505,8 @@ Result build(const Profile &profile,
              const string &hrir_path,
              const string &channels,
              const string &capture_node_name,
-             const string &playback_node_name) {
+             const string &playback_node_name,
+             const string &generated_dir) {
     Result result;
 
     if (channels != "5.1" && channels != "7.1") {
@@ -324,7 +534,9 @@ Result build(const Profile &profile,
         }
         graph = build_hrir_graph(profile, hrir_path, positions, *layout);
     } else if (profile.chain == "speakers") {
-        graph = build_speaker_graph(profile, positions, is_7_1);
+        // A failure to write the impulse response only leaves the ambience out
+        const string ambience_ir = profile.ambience > 0.001 ? ensure_ambience_ir(generated_dir, profile.ambience_decay_ms) : string();
+        graph = build_speaker_graph(profile, positions, is_7_1, ambience_ir);
     } else {
         result.error = "Unknown chain type '" + profile.chain + "' in profile '" + profile.name + "'.";
         return result;

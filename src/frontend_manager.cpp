@@ -262,7 +262,8 @@ bool FrontendManager::create_module() {
                                                               hrir_path.toStdString(),
                                                               channels.toStdString(),
                                                               m_pipewire_manager->get_capture_node_name(),
-                                                              m_pipewire_manager->get_playback_node_name());
+                                                              m_pipewire_manager->get_playback_node_name(),
+                                                              (QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/generated")).toStdString());
     if (!result.ok) {
         qWarning("create_module: %s", result.error.c_str());
         set_error_message(QStringLiteral("Error creating virtual surround device: %1").arg(QString::fromStdString(result.error)));

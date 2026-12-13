@@ -28,6 +28,18 @@ std::vector<std::string> validate_profile(const Profile &profile) {
         check(messages, "highpass_hz", profile.highpass_hz, highpass_min, highpass_max);
     check(messages, "widening", profile.widening, widening_min, widening_max);
     check(messages, "headroom_db", profile.headroom_db, headroom_min, headroom_max);
+    check(messages, "center_db", profile.center_db, level_db_min, level_db_max);
+    check(messages, "surround_db", profile.surround_db, level_db_min, level_db_max);
+    check(messages, "lfe_db", profile.lfe_db, level_db_min, level_db_max);
+    if (profile.widening_crossover_hz != 0.0)
+        check(messages, "widening_crossover_hz", profile.widening_crossover_hz, widening_crossover_min, widening_crossover_max);
+    if (profile.surround_lowpass_hz != 0.0)
+        check(messages, "surround_lowpass_hz", profile.surround_lowpass_hz, surround_lowpass_min, surround_lowpass_max);
+    check(messages, "surround_delay_ms", profile.surround_delay_ms, surround_delay_min, surround_delay_max);
+    check(messages, "crosstalk", profile.crosstalk, crosstalk_min, crosstalk_max);
+    check(messages, "crosstalk_delay_us", profile.crosstalk_delay_us, crosstalk_delay_min, crosstalk_delay_max);
+    check(messages, "ambience", profile.ambience, ambience_min, ambience_max);
+    check(messages, "ambience_decay_ms", profile.ambience_decay_ms, ambience_decay_min, ambience_decay_max);
 
     int index = 1;
     for (const EqBand &band : profile.eq) {
@@ -59,7 +71,20 @@ std::vector<Profile> builtin_profiles() {
         p.device_class = "speakers";
         p.chain = "speakers";
         p.widening = 1.3;
+        p.widening_crossover_hz = 250.0;
+        p.surround_lowpass_hz = 9000.0;
+        p.surround_delay_ms = 10.0;
         p.headroom_db = -3.0;
+        list.push_back(p);
+    }
+    {
+        Profile p = list.back();
+        p.id = "speakers_room";
+        p.name = "Speakers with room ambience";
+        p.description = "External speakers with a little generated room reverb for a sense of space. Experimental.";
+        p.ambience = 0.25;
+        p.ambience_decay_ms = 200.0;
+        p.headroom_db = -4.0;
         list.push_back(p);
     }
     {
@@ -71,12 +96,27 @@ std::vector<Profile> builtin_profiles() {
         p.chain = "speakers";
         p.highpass_hz = 120.0;
         p.widening = 1.25;
+        p.widening_crossover_hz = 250.0;
+        p.center_db = 2.0;
+        p.surround_lowpass_hz = 9000.0;
+        p.surround_delay_ms = 8.0;
         p.headroom_db = -4.0;
         p.eq = {
             {"peaking", 300.0, 1.0, -2.0},
             {"peaking", 3000.0, 1.0, 2.0},
             {"highshelf", 9000.0, 0.7, 2.0},
         };
+        list.push_back(p);
+    }
+    {
+        Profile p = list.back();
+        p.id = "laptop_wide";
+        p.name = "Laptop speakers (wide)";
+        p.description = "Laptop profile plus crosstalk cancellation for a wider image. Needs a centered listener and thins out the center. Experimental.";
+        p.widening = 1.1;
+        p.crosstalk = 0.35;
+        p.crosstalk_delay_us = 250.0;
+        p.headroom_db = -5.0;
         list.push_back(p);
     }
     {
@@ -88,6 +128,10 @@ std::vector<Profile> builtin_profiles() {
         p.chain = "speakers";
         p.highpass_hz = 200.0;
         p.widening = 1.4;
+        p.widening_crossover_hz = 300.0;
+        p.center_db = 2.0;
+        p.surround_lowpass_hz = 8000.0;
+        p.surround_delay_ms = 8.0;
         p.headroom_db = -4.0;
         p.eq = {
             {"peaking", 400.0, 1.0, -2.0},
