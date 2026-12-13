@@ -1,6 +1,9 @@
 #include "graph_builder.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
 #include <iomanip>
 #include <locale>
 #include <sstream>
@@ -115,73 +118,92 @@ void add_eq(Graph &g, Stereo &cur, const Profile &profile) {
 // HRIR chain (headphones)
 //
 
+// HRIR file channels (left ear, right ear) used for one virtual speaker
 struct HrirSpeaker {
     const char *name;
-    int ear_l; // Channel in the HRIR file for the left ear
-    int ear_r; // Channel in the HRIR file for the right ear, ignored if shared
-    bool shared; // One convolver feeds both ears (center and subwoofer in 5.1)
+    int ear_l;
+    int ear_r;
 };
 
-// Channel layout of the 14-channel HeSuVi WAV files
-const std::vector<HrirSpeaker> hrir_layout_7_1 = {
-    {"FL", 0, 1, false},
-    {"SL", 2, 3, false},
-    {"RL", 4, 5, false},
-    {"FC", 6, 13, false},
-    {"FR", 8, 7, false},
-    {"SR", 10, 9, false},
-    {"RR", 12, 11, false},
-    {"LFE", 6, 13, false}, // Treat LFE as FC
+// HeSuVi 14-channel layout: separate responses for every speaker and ear.
+// The same table serves 5.1 and 7.1, only the speakers present in the sink are built.
+const std::vector<HrirSpeaker> hesuvi_14_channels = {
+    {"FL", 0, 1},
+    {"FR", 8, 7},
+    {"FC", 6, 13},
+    {"LFE", 6, 13}, // Treat LFE as FC
+    {"RL", 4, 5},
+    {"RR", 12, 11},
+    {"SL", 2, 3},
+    {"SR", 10, 9},
 };
 
-const std::vector<HrirSpeaker> hrir_layout_5_1 = {
-    {"FL", 0, 1, false},
-    {"FR", 1, 0, false},
-    {"FC", 2, 2, true},
-    {"LFE", 3, 3, true},
-    {"SL", 4, 5, false},
-    {"SR", 5, 4, false},
+// HeSuVi 7-channel layout: left side only, mirrored for the right side
+const std::vector<HrirSpeaker> hesuvi_7_channels = {
+    {"FL", 0, 1},
+    {"FR", 1, 0},
+    {"FC", 6, 6},
+    {"LFE", 6, 6},
+    {"RL", 4, 5},
+    {"RR", 5, 4},
+    {"SL", 2, 3},
+    {"SR", 3, 2},
 };
+
+// Returns the channel count from a WAV file's header, or 0 if it cannot be read
+unsigned read_wav_channels(const string &path) {
+    std::ifstream file(path, std::ios::binary);
+    unsigned char header[12];
+    if (!file.read(reinterpret_cast<char *>(header), 12) || std::memcmp(header, "RIFF", 4) != 0 || std::memcmp(header + 8, "WAVE", 4) != 0)
+        return 0;
+
+    // Skip chunks until the format chunk is found
+    unsigned char chunk[8];
+    while (file.read(reinterpret_cast<char *>(chunk), 8)) {
+        const uint32_t size = chunk[4] | (chunk[5] << 8) | (chunk[6] << 16) | (static_cast<uint32_t>(chunk[7]) << 24);
+        if (std::memcmp(chunk, "fmt ", 4) == 0) {
+            unsigned char format[4];
+            if (size < 16 || !file.read(reinterpret_cast<char *>(format), 4))
+                return 0;
+            return format[2] | (format[3] << 8);
+        }
+        // Chunks are padded to an even size
+        file.seekg(size + (size & 1), std::ios::cur);
+    }
+    return 0;
+}
 
 string convolver(const string &path, int channel) {
     return "config = { filename = \"" + escape(path) + "\" channel = " + std::to_string(channel) + " }";
 }
 
-string build_hrir_graph(const Profile &profile, const string &hrir_path, const std::vector<string> &positions, bool is_7_1) {
+string build_hrir_graph(const Profile &profile, const string &hrir_path, const std::vector<string> &positions, const std::vector<HrirSpeaker> &layout) {
     Graph g;
     std::vector<string> inputs;
-
-    const auto &layout = is_7_1 ? hrir_layout_7_1 : hrir_layout_5_1;
 
     g.node("mixer", "mixL");
     g.node("mixer", "mixR");
 
+    // One convolver per ear for every channel of the sink, in the sink's port order
     int mixer_input = 1;
-    for (const HrirSpeaker &spk : layout) {
-        const string name = spk.name;
+    for (const string &pos : positions) {
+        const auto it = std::ranges::find_if(layout, [&](const HrirSpeaker &s) { return pos == s.name; });
+        if (it == layout.end())
+            continue;
+
+        const HrirSpeaker &spk = *it;
         const string in_l = "mixL:In " + std::to_string(mixer_input);
         const string in_r = "mixR:In " + std::to_string(mixer_input);
         ++mixer_input;
 
-        if (spk.shared) {
-            g.node("convolver", "conv" + name, convolver(hrir_path, spk.ear_l));
-            g.link("conv" + name + ":Out", in_l);
-            g.link("conv" + name + ":Out", in_r);
-        } else {
-            g.node("copy", "copy" + name);
-            g.node("convolver", "conv" + name + "_L", convolver(hrir_path, spk.ear_l));
-            g.node("convolver", "conv" + name + "_R", convolver(hrir_path, spk.ear_r));
-            g.link("copy" + name + ":Out", "conv" + name + "_L:In");
-            g.link("copy" + name + ":Out", "conv" + name + "_R:In");
-            g.link("conv" + name + "_L:Out", in_l);
-            g.link("conv" + name + "_R:Out", in_r);
-        }
-    }
-
-    // The sink's input ports must follow the channel order of the virtual sink
-    for (const string &pos : positions) {
-        const auto it = std::ranges::find_if(layout, [&](const HrirSpeaker &s) { return pos == s.name; });
-        inputs.push_back(it != layout.end() && it->shared ? "conv" + pos + ":In" : "copy" + pos + ":In");
+        g.node("copy", "copy" + pos);
+        g.node("convolver", "conv" + pos + "_L", convolver(hrir_path, spk.ear_l));
+        g.node("convolver", "conv" + pos + "_R", convolver(hrir_path, spk.ear_r));
+        g.link("copy" + pos + ":Out", "conv" + pos + "_L:In");
+        g.link("copy" + pos + ":Out", "conv" + pos + "_R:In");
+        g.link("conv" + pos + "_L:Out", in_l);
+        g.link("conv" + pos + "_R:Out", in_r);
+        inputs.push_back("copy" + pos + ":In");
     }
 
     Stereo cur = {"mixL", "mixR"};
@@ -290,7 +312,17 @@ Result build(const Profile &profile,
             result.error = "No HRIR file selected.";
             return result;
         }
-        graph = build_hrir_graph(profile, hrir_path, positions, is_7_1);
+        const unsigned wav_channels = read_wav_channels(hrir_path);
+        const std::vector<HrirSpeaker> *layout = nullptr;
+        if (wav_channels == 14)
+            layout = &hesuvi_14_channels;
+        else if (wav_channels == 7)
+            layout = &hesuvi_7_channels;
+        else {
+            result.error = "Unsupported HRIR file with " + std::to_string(wav_channels) + " channels. Only HeSuVi WAV files with 14 or 7 channels are supported.";
+            return result;
+        }
+        graph = build_hrir_graph(profile, hrir_path, positions, *layout);
     } else if (profile.chain == "speakers") {
         graph = build_speaker_graph(profile, positions, is_7_1);
     } else {
