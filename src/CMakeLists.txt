@@ -5,6 +5,14 @@ ecm_add_qml_module(virtual-surround-manager
     URI de.berny23.virtual_surround_manager
 )
 
+# Only compile QML to bytecode, not to C++ (AOT). The AOT output links against
+# versioned Qt_<ver>_PRIVATE_API symbols (QQmlPrivate::AOTCompiledContext), so
+# the binary breaks on every Qt update and must be rebuilt. Bytecode is
+# version-checked at runtime and falls back to normal loading instead.
+set_target_properties(virtual-surround-manager PROPERTIES
+    QT_QMLCACHEGEN_ARGUMENTS "--only-bytecode"
+)
+
 target_sources(virtual-surround-manager
     PRIVATE
     frontend_manager.h
