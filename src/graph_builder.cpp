@@ -110,7 +110,7 @@ void add_eq(Graph &g, Stereo &cur, const Profile &profile) {
     for (const EqBand &band : profile.eq) {
         if (!is_valid_eq_type(band.type))
             continue;
-        add_biquad(g, cur, band.type, "eq" + std::to_string(index++), std::clamp(band.freq, 10.0, 20000.0), std::clamp(band.q, 0.1, 20.0), std::clamp(band.gain_db, -24.0, 24.0));
+        add_biquad(g, cur, band.type, "eq" + std::to_string(index++), std::clamp(band.freq, profile_limits::eq_freq_min, profile_limits::eq_freq_max), std::clamp(band.q, profile_limits::eq_q_min, profile_limits::eq_q_max), std::clamp(band.gain_db, profile_limits::eq_gain_min, profile_limits::eq_gain_max));
     }
 }
 
@@ -238,7 +238,7 @@ string build_speaker_graph(const Profile &profile, const std::vector<string> &po
     Graph g;
     std::vector<string> inputs;
 
-    const double headroom = std::pow(10.0, std::clamp(profile.headroom_db, -24.0, 6.0) / 20.0);
+    const double headroom = std::pow(10.0, std::clamp(profile.headroom_db, profile_limits::headroom_min, profile_limits::headroom_max) / 20.0);
 
     std::vector<double> gains_l;
     std::vector<double> gains_r;
@@ -262,7 +262,7 @@ string build_speaker_graph(const Profile &profile, const std::vector<string> &po
     Stereo cur = {"mixL", "mixR"};
 
     // Stereo widening using mid/side: L' = M + w*S, R' = M - w*S
-    const double width = std::clamp(profile.widening, 0.0, 2.5);
+    const double width = std::clamp(profile.widening, profile_limits::widening_min, profile_limits::widening_max);
     if (std::abs(width - 1.0) > 0.01) {
         g.node("mixer", "mid", mixer_gains({0.5, 0.5}));
         g.node("mixer", "side", mixer_gains({0.5, -0.5}));
@@ -281,7 +281,7 @@ string build_speaker_graph(const Profile &profile, const std::vector<string> &po
 
     // 4th order Butterworth high-pass as two cascaded biquads
     if (profile.highpass_hz > 0.0) {
-        const double freq = std::clamp(profile.highpass_hz, 20.0, 1000.0);
+        const double freq = std::clamp(profile.highpass_hz, profile_limits::highpass_min, profile_limits::highpass_max);
         add_biquad(g, cur, "highpass", "hp0", freq, 0.5412, 0.0);
         add_biquad(g, cur, "highpass", "hp1", freq, 1.3066, 0.0);
     }

@@ -54,12 +54,31 @@ is the profile id. A file with the same id as a built-in profile replaces it.
 | `widening` | `speakers` chain. 1 = unchanged, 0 = mono, above 1 = wider. Range 0 to 2.5 |
 | `headroom_db` | `speakers` chain. Gain applied while downmixing so EQ boosts do not clip. Range -24 to 6 |
 | `eq` | Biquad bands applied to both channels, in order. Types: `peaking`, `lowshelf`, `highshelf`, `lowpass`, `highpass`, `notch`. `gain_db` is ignored for filter types without gain |
+| `eq_file` | `speakers` or `hrir` chain. Name of an Equalizer APO / AutoEq `ParametricEQ.txt` file in the same folder. Its filters are added after the `eq` bands, up to 16 of them. A `Preamp` line is added to `headroom_db` (speakers chain only) |
 
-Invalid files are skipped and the reason is shown as an error in the app.
+Invalid files are skipped and the reason is shown as an error in the app. Values outside the ranges above still load and
+are clamped, and the app tells you which ones so a typo does not go unnoticed.
+
+### Using a measured EQ (AutoEq / Equalizer APO)
+
+Put the exported text file next to the profile and point to it:
+
+```json
+{
+    "name": "My laptop (AutoEq)",
+    "chain": "speakers",
+    "highpass_hz": 150,
+    "eq_file": "my-laptop ParametricEQ.txt"
+}
+```
+
+Supported filter types are `PK`, `LS`/`LSC`, `HS`/`HSC`, `LP`/`LPQ`, `HP`/`HPQ` and `NO`. Filters marked `OFF` are skipped.
+Anything that cannot be read is skipped with a message, the rest of the file still loads.
 
 ## Not implemented yet
 
-- Automatic switching when the output device or port changes (for example plugging in headphones)
+- Automatic switching when the output device or port changes (for example plugging in headphones), and remembering
+  a profile per device. `device_class` is reserved for this
 - Crosstalk cancellation for speakers, and bass enhancement through harmonics. Both need plugins that PipeWire's
   built-in filter-chain nodes do not provide
 - A compressor or limiter stage. Headroom is handled with a fixed gain instead

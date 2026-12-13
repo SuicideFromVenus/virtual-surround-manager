@@ -37,6 +37,24 @@ struct Profile {
 };
 
 //
+// Value ranges applied when a profile is turned into a filter graph.
+// Values outside are clamped, validate_profile() reports them so the user is not left guessing.
+//
+namespace profile_limits {
+constexpr double highpass_min = 20.0, highpass_max = 1000.0;
+constexpr double widening_min = 0.0, widening_max = 2.5;
+constexpr double headroom_min = -24.0, headroom_max = 6.0;
+constexpr double eq_freq_min = 10.0, eq_freq_max = 20000.0;
+constexpr double eq_q_min = 0.1, eq_q_max = 20.0;
+constexpr double eq_gain_min = -24.0, eq_gain_max = 24.0;
+} // namespace profile_limits
+
+//
+// Returns a message for every value of the profile that is outside its allowed range and will be clamped.
+//
+std::vector<std::string> validate_profile(const Profile &profile);
+
+//
 // The profiles that ship with the app. User profiles (JSON files) are added on top of these.
 //
 std::vector<Profile> builtin_profiles();

@@ -1,4 +1,5 @@
 #include "profile_loader.h"
+#include "eq_import.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -20,7 +21,7 @@ const QStringList valid_eq_types = {
     QStringLiteral("notch"),
 };
 
-bool parse_profile(const QJsonObject &obj, const QString &id, Profile &p, QString &error) {
+bool parse_profile(const QJsonObject &obj, const QString &id, const QDir &dir, Profile &p, QString &error, QStringList &warnings) {
     p = Profile();
     p.builtin = false;
     p.id = id.toStdString();
@@ -67,6 +68,34 @@ bool parse_profile(const QJsonObject &obj, const QString &id, Profile &p, QStrin
         b.gain_db = band.value(QStringLiteral("gain_db")).toDouble(0.0);
         p.eq.push_back(b);
     }
+
+    // Optional Equalizer APO / AutoEq "ParametricEQ.txt" next to the profile, appended after the bands above
+    const QString eq_file = obj.value(QStringLiteral("eq_file")).toString();
+    if (!eq_file.isEmpty()) {
+        if (eq_file != QFileInfo(eq_file).fileName()) {
+            error = QStringLiteral("\"eq_file\" must be a file name inside the profiles folder");
+            return false;
+        }
+        QFile file(dir.filePath(eq_file));
+        if (!file.open(QIODevice::ReadOnly)) {
+            error = QStringLiteral("cannot read \"eq_file\" %1").arg(eq_file);
+            return false;
+        }
+
+        // A parametric EQ file is a few hundred bytes, never read more than this
+        const QByteArray data = file.read(256 * 1024);
+        const ParametricEq imported = parse_parametric_eq(std::string(data.constData(), static_cast<size_t>(data.size())));
+        for (const std::string &message : imported.warnings)
+            warnings << QStringLiteral("Profile %1 (%2): %3").arg(id, eq_file, QString::fromStdString(message));
+        p.eq.insert(p.eq.end(), imported.bands.begin(), imported.bands.end());
+
+        if (imported.preamp_db != 0.0) {
+            if (p.chain == "speakers")
+                p.headroom_db += imported.preamp_db;
+            else
+                warnings << QStringLiteral("Profile %1: the preamp in %2 is ignored, only the speakers chain applies it.").arg(id, eq_file);
+        }
+    }
     return true;
 }
 
@@ -96,10 +125,14 @@ std::vector<Profile> load_user_profiles(const QString &dir_path, QStringList &wa
 
         Profile p;
         QString error;
-        if (!parse_profile(doc.object(), info.completeBaseName(), p, error)) {
+        if (!parse_profile(doc.object(), info.completeBaseName(), dir, p, error, warnings)) {
             warnings << QStringLiteral("Profile %1 skipped: %2.").arg(info.fileName(), error);
             continue;
         }
+
+        // Out-of-range values still load, they are clamped when the graph is built
+        for (const std::string &message : validate_profile(p))
+            warnings << QStringLiteral("Profile %1: %2").arg(info.fileName(), QString::fromStdString(message));
         result.push_back(p);
     }
     return result;

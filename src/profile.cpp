@@ -1,4 +1,43 @@
 #include "profile.h"
+#include <iomanip>
+#include <locale>
+#include <sstream>
+
+namespace {
+
+std::string number(double value) {
+    std::ostringstream os;
+    os.imbue(std::locale::classic());
+    os << std::setprecision(6) << value;
+    return os.str();
+}
+
+void check(std::vector<std::string> &out, const std::string &what, double value, double min, double max) {
+    if (value < min || value > max)
+        out.push_back(what + " " + number(value) + " is outside " + number(min) + " to " + number(max) + " and will be clamped.");
+}
+
+} // namespace
+
+std::vector<std::string> validate_profile(const Profile &profile) {
+    using namespace profile_limits;
+    std::vector<std::string> messages;
+
+    // 0 disables the high-pass
+    if (profile.highpass_hz != 0.0)
+        check(messages, "highpass_hz", profile.highpass_hz, highpass_min, highpass_max);
+    check(messages, "widening", profile.widening, widening_min, widening_max);
+    check(messages, "headroom_db", profile.headroom_db, headroom_min, headroom_max);
+
+    int index = 1;
+    for (const EqBand &band : profile.eq) {
+        const std::string prefix = "EQ band " + std::to_string(index++) + " ";
+        check(messages, prefix + "freq", band.freq, eq_freq_min, eq_freq_max);
+        check(messages, prefix + "q", band.q, eq_q_min, eq_q_max);
+        check(messages, prefix + "gain_db", band.gain_db, eq_gain_min, eq_gain_max);
+    }
+    return messages;
+}
 
 std::vector<Profile> builtin_profiles() {
     std::vector<Profile> list;

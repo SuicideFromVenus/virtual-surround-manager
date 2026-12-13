@@ -24,6 +24,8 @@ target_sources(virtual-surround-manager
     profile.cpp
     profile_loader.h
     profile_loader.cpp
+    eq_import.h
+    eq_import.cpp
     graph_builder.h
     graph_builder.cpp
     tray_icon.h
